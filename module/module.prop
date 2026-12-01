@@ -1,0 +1,6 @@
+id=panic-logger-lkm
+name=Panic Logger LKM
+version=v0.1.0
+versionCode=1
+author=misaka5202
+description=Kernel panic/OOM/die logger via kprobes (per-KMI)

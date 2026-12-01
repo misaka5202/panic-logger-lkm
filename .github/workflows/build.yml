@@ -27,12 +27,22 @@ jobs:
           KDIR="/opt/ddk/kdir/$KMI"
           test -d "$KDIR"
           make KERNELDIR="$KDIR"
-      - name: Verify
+      - name: Package module
+        env:
+          KMI: ${{ matrix.kmi }}
         run: |
-          set -e
-          ls -lh src/*.ko
-          for f in src/*.ko; do modinfo -F vermagic "$f" || true; done
+          set -euxo pipefail
+          PKG="panic-logger-lkm-${KMI}"
+          rm -rf "$PKG" && mkdir -p "$PKG"
+          cp module/* "$PKG"/
+          cp src/panic_logger.ko "$PKG/panic_logger.ko"
+          # stamp versionCode with run number for traceability
+          sed -i "s/^versionCode=.*/versionCode=${{ github.run_number }}/" "$PKG/module.prop"
+          (cd "$PKG" && zip -r "../${PKG}.zip" .)
+          ls -lh "${PKG}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: panic-logger-${{ matrix.kmi }}
-          path: src/*.ko
+          path: |
+            src/*.ko
+            panic-logger-lkm-${{ matrix.kmi }}.zip
