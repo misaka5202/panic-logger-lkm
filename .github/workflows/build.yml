@@ -1,0 +1,42 @@
+name: Build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEFAULT_KMIS: 'android12-5.10,android13-5.10,android13-5.15,android14-5.15,android14-6.1,android15-6.6,android16-6.12'
+  DDK_RELEASE: '20260828'
+
+jobs:
+  build:
+    name: Compile ${{ matrix.kmi }}
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-${{ env.DDK_RELEASE }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kmi: [android12-5.10, android13-5.10, android13-5.15, android14-5.15, android14-6.1, android15-6.6, android16-6.12]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        env:
+          KMI: ${{ matrix.kmi }}
+        run: |
+          set -euxo pipefail
+          KDIR="/opt/ddk/kdir/$KMI"
+          test -d "$KDIR"
+          make KERNELDIR="$KDIR" KMI="$KMI"
+      - name: Verify
+        run: |
+          set -e
+          ls -lh src/*.ko
+          for f in src/*.ko; do modinfo -F vermagic "$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panic-logger-${{ matrix.kmi }}
+          path: src/*.ko
