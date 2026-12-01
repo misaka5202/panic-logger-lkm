@@ -6,7 +6,7 @@
  * 关键路径上，在崩溃前把 CPU、进程、寄存器、调用栈、内存状态全部打到
  * dmesg / pstore，远比只靠 pstore 事后拼凑详细。
  *
- * 设计参考 droidspaces-lkm 的 extra/* 模块风格：
+ * 设计参考 droidspaces-lkm 的 extra 模块风格：
  *   - 全部 hook 函数标 __nocfi，避免 CFI 间接调用陷阱
  *   - 符号解析交给 register_kprobe 的 .symbol_name，不依赖 kallsyms 导出
  *   - 不修改内核数据结构，只读 + 打印
@@ -18,6 +18,7 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/module.h>
+#include <linux/ptrace.h>
 #include <linux/mm.h>
 #include <linux/sched/loadavg.h>
 #include <asm/ptrace.h>
@@ -103,11 +104,11 @@ static struct kprobe kp_oom = {
 static void periodic_fn(struct work_struct *w)
 {
     if (period_sec > 0) {
-        pr_info("panic_logger: periodic cpu=%d loadavg=%lu.%02lu tasks=%d hits=%lu\n",
+        pr_info("panic_logger: periodic cpu=%d loadavg=%lu.%02lu cpus=%d hits=%lu\n",
                 smp_processor_id(),
                 (unsigned long)(avenrun[0] >> 11),
                 (unsigned long)(((avenrun[0] & 0x7ff) * 100) >> 11),
-                (int)nr_threads,
+                num_online_cpus(),
                 hit_count);
         schedule_delayed_work(&periodic_work, msecs_to_jiffies(period_sec * 1000));
     }
