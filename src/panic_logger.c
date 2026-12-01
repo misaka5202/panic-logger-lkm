@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * panic_logger.ko - 详细内核日志/崩溃现场采集模块
+ * panic_logger.ko - detailed kernel panic / OOM / die logger
  *
- * 通过 insmod 加载后，用 kprobe 挂在 panic / die / oom_kill_process 等
- * 关键路径上，在崩溃前把 CPU、进程、寄存器、调用栈、内存状态全部打到
- * dmesg / pstore，远比只靠 pstore 事后拼凑详细。
- *
- * 设计参考 droidspaces-lkm 的 extra 模块风格：
- *   - 全部 hook 函数标 __nocfi，避免 CFI 间接调用陷阱
- *   - 符号解析交给 register_kprobe 的 .symbol_name，不依赖 kallsyms 导出
- *   - 不修改内核数据结构，只读 + 打印
+ * Hooks panic / die / oom_kill_process with kprobes and dumps CPU, process,
+ * and stack to dmesg/pstore before the kernel dies.
  */
 
 #include <linux/delay.h>
@@ -18,19 +12,19 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/module.h>
-#include <linux/ptrace.h>
-#include <linux/mm.h>
-#include <linux/sched/loadavg.h>
-#include <asm/ptrace.h>
 #include <linux/moduleparam.h>
 #include <linux/proc_fs.h>
+#include <linux/ptrace.h>
 #include <linux/sched.h>
+#include <linux/sched/loadavg.h>
 #include <linux/seq_file.h>
 #include <linux/smp.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/version.h>
 #include <linux/workqueue.h>
+#include <linux/mm.h>
+#include <asm/ptrace.h>
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("droidspaces-panic-logger");
@@ -40,21 +34,13 @@ static int period_sec = 30;
 module_param(period_sec, int, 0644);
 MODULE_PARM_DESC(period_sec, "periodic status dump interval in seconds (0=disable)");
 
-static bool enable_regs = true;
-module_param(enable_regs, bool, 0644);
-MODULE_PARM_DESC(enable_regs, "dump registers on hook hit");
-
 static unsigned long hit_count;
 static struct delayed_work periodic_work;
 
-/* ---------- helpers ---------- */
 static void dump_context(const char *tag, struct pt_regs *regs)
 {
-    pr_emerg("panic_logger[%s]: cpu=%d pid=%d comm=%s state=%ld\n",
-             tag, smp_processor_id(), current->pid, current->comm,
-             (long)current->state);
-    if (enable_regs && regs)
-        show_regs(regs);
+    pr_emerg("panic_logger[%s]: cpu=%d pid=%d comm=%s\n",
+             tag, smp_processor_id(), current->pid, current->comm);
     dump_stack();
     pr_emerg("panic_logger[%s]: mem: totalram=%lu freelow=%ld\n",
              tag,
@@ -62,13 +48,12 @@ static void dump_context(const char *tag, struct pt_regs *regs)
              (long)si_mem_available());
 }
 
-/* ---------- kprobe handlers ---------- */
 static int __nocfi panic_pre(struct kprobe *p, struct pt_regs *regs)
 {
     pr_emerg("panic_logger: *** panic() entered ***\n");
     dump_context("panic", regs);
     hit_count++;
-    return 0; /* continue into real panic */
+    return 0;
 }
 
 static int __nocfi die_pre(struct kprobe *p, struct pt_regs *regs)
@@ -100,7 +85,6 @@ static struct kprobe kp_oom = {
     .pre_handler = oom_pre,
 };
 
-/* ---------- periodic status dump ---------- */
 static void periodic_fn(struct work_struct *w)
 {
     if (period_sec > 0) {
@@ -114,7 +98,6 @@ static void periodic_fn(struct work_struct *w)
     }
 }
 
-/* ---------- /proc interface ---------- */
 static int panic_logger_show(struct seq_file *m, void *v)
 {
     seq_printf(m, "panic_logger hits: %lu\n", hit_count);
