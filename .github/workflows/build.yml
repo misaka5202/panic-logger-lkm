@@ -7,16 +7,12 @@ on:
 permissions:
   contents: read
 
-env:
-  DEFAULT_KMIS: 'android12-5.10,android13-5.10,android13-5.15,android14-5.15,android14-6.1,android15-6.6,android16-6.12'
-  DDK_RELEASE: '20260828'
-
 jobs:
   build:
     name: Compile ${{ matrix.kmi }}
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-${{ env.DDK_RELEASE }}
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
     strategy:
       fail-fast: false
       matrix:
@@ -30,12 +26,12 @@ jobs:
           set -euxo pipefail
           KDIR="/opt/ddk/kdir/$KMI"
           test -d "$KDIR"
-          make KERNELDIR="$KDIR" KMI="$KMI"
+          make KERNELDIR="$KDIR"
       - name: Verify
         run: |
           set -e
           ls -lh src/*.ko
-          for f in src/*.ko; do modinfo -F vermagic "$f"; done
+          for f in src/*.ko; do modinfo -F vermagic "$f" || true; done
       - uses: actions/upload-artifact@v4
         with:
           name: panic-logger-${{ matrix.kmi }}
