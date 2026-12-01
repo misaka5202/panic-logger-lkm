@@ -38,7 +38,16 @@ jobs:
           cp src/panic_logger.ko "$PKG/panic_logger.ko"
           # stamp versionCode with run number for traceability
           sed -i "s/^versionCode=.*/versionCode=${{ github.run_number }}/" "$PKG/module.prop"
-          (cd "$PKG" && zip -r "../${PKG}.zip" .)
+          python3 - "$PKG" "${PKG}.zip" <<'PY'
+import os,sys,zipfile
+src=sys.argv[1]; out=sys.argv[2]
+with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:
+    for root,_,files in os.walk(src):
+        for f in files:
+            p=os.path.join(root,f)
+            z.write(p, os.path.relpath(p,src))
+print("packed",out)
+PY
           ls -lh "${PKG}.zip"
       - uses: actions/upload-artifact@v4
         with:
