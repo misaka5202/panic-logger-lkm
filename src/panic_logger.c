@@ -13,7 +13,8 @@
 #include <linux/moduleparam.h>
 #include <linux/notifier.h>
 #include <linux/oom.h>
-#include <linux/panic.h>
+/* panic_notifier_list is declared in kernel/panic.c; declare it ourselves */
+extern struct atomic_notifier_head panic_notifier_list;
 #include <linux/proc_fs.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
