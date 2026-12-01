@@ -53,9 +53,12 @@ static void dump_context(const char *tag, struct pt_regs *regs)
 /* ---------- panic notifier ---------- */
 static int panic_cb(struct notifier_block *nb, unsigned long code, void *data)
 {
+    if (atomic_cmpxchg(&logging_guard, 0, 1) != 0)
+        return NOTIFY_DONE;
     pr_emerg("panic_logger: *** panic() notified ***\n");
     dump_context("panic", NULL);
     hit_count++;
+    atomic_set(&logging_guard, 0);
     return NOTIFY_DONE;
 }
 
@@ -67,9 +70,12 @@ static struct notifier_block panic_nb = {
 static int die_cb(struct notifier_block *nb, unsigned long val, void *data)
 {
     struct die_args *args = data;
+    if (atomic_cmpxchg(&logging_guard, 0, 1) != 0)
+        return NOTIFY_DONE;
     pr_emerg("panic_logger: *** die()/oops notified (val=%lu) ***\n", val);
     dump_context("die", args ? args->regs : NULL);
     hit_count++;
+    atomic_set(&logging_guard, 0);
     return NOTIFY_DONE;
 }
 
@@ -80,9 +86,12 @@ static struct notifier_block die_nb = {
 /* ---------- oom notifier ---------- */
 static int oom_cb(struct notifier_block *nb, unsigned long val, void *data)
 {
+    if (atomic_cmpxchg(&logging_guard, 0, 1) != 0)
+        return NOTIFY_DONE;
     pr_warn("panic_logger: *** oom notified ***\n");
     dump_context("oom", NULL);
     hit_count++;
+    atomic_set(&logging_guard, 0);
     return NOTIFY_DONE;
 }
 
