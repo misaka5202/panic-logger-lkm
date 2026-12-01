@@ -102,7 +102,6 @@ static int panic_logger_show(struct seq_file *m, void *v)
 {
     seq_printf(m, "panic_logger hits: %lu\n", hit_count);
     seq_printf(m, "period_sec: %d\n", period_sec);
-    seq_printf(m, "enable_regs: %d\n", enable_regs);
     seq_printf(m, "cpus: %d\n", num_online_cpus());
     return 0;
 }
