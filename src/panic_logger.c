@@ -2,33 +2,31 @@
 /*
  * panic_logger.ko - detailed kernel panic / OOM / die logger
  *
- * Hooks panic / die / oom_kill_process with kprobes and dumps CPU, process,
- * and stack to dmesg/pstore before the kernel dies.
+ * Uses the kernel's official notifier chains (panic / die / oom) instead of
+ * kprobes: far more portable across KMI versions and avoids the risk of a
+ * probe on a hot path making things worse.
  */
 
-#include <linux/delay.h>
-#include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
-#include <linux/kprobes.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#include <linux/notifier.h>
+#include <linux/oom.h>
+#include <linux/panic.h>
 #include <linux/proc_fs.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
 #include <linux/sched/loadavg.h>
 #include <linux/seq_file.h>
 #include <linux/smp.h>
-#include <linux/string.h>
-#include <linux/uaccess.h>
-#include <linux/version.h>
-#include <linux/workqueue.h>
+#include <linux/kdebug.h>
 #include <linux/mm.h>
-#include <asm/ptrace.h>
+#include <linux/workqueue.h>
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("droidspaces-panic-logger");
-MODULE_DESCRIPTION("Detailed kernel panic / OOM / die logger via kprobes");
+MODULE_DESCRIPTION("Detailed kernel panic / OOM / die logger via notifier chains");
 
 static int period_sec = 30;
 module_param(period_sec, int, 0644);
@@ -40,7 +38,8 @@ static struct delayed_work periodic_work;
 static void dump_context(const char *tag, struct pt_regs *regs)
 {
     pr_emerg("panic_logger[%s]: cpu=%d pid=%d comm=%s\n",
-             tag, smp_processor_id(), current->pid, current->comm);
+             tag, smp_processor_id(), current ? current->pid : -1,
+             current ? current->comm : "?");
     dump_stack();
     pr_emerg("panic_logger[%s]: mem: totalram=%lu freelow=%ld\n",
              tag,
@@ -48,43 +47,48 @@ static void dump_context(const char *tag, struct pt_regs *regs)
              (long)si_mem_available());
 }
 
-static int __nocfi panic_pre(struct kprobe *p, struct pt_regs *regs)
+/* ---------- panic notifier ---------- */
+static int panic_cb(struct notifier_block *nb, unsigned long code, void *data)
 {
-    pr_emerg("panic_logger: *** panic() entered ***\n");
-    dump_context("panic", regs);
+    pr_emerg("panic_logger: *** panic() notified ***\n");
+    dump_context("panic", NULL);
     hit_count++;
-    return 0;
+    return NOTIFY_DONE;
 }
 
-static int __nocfi die_pre(struct kprobe *p, struct pt_regs *regs)
+static struct notifier_block panic_nb = {
+    .notifier_call = panic_cb,
+    .priority = INT_MAX, /* run early */
+};
+
+/* ---------- die / oops notifier ---------- */
+static int die_cb(struct notifier_block *nb, unsigned long val, void *data)
 {
-    pr_emerg("panic_logger: *** die()/oops entered ***\n");
-    dump_context("die", regs);
+    struct die_args *args = data;
+    pr_emerg("panic_logger: *** die()/oops notified (val=%lu) ***\n", val);
+    dump_context("die", args ? args->regs : NULL);
     hit_count++;
-    return 0;
+    return NOTIFY_DONE;
 }
 
-static int __nocfi oom_pre(struct kprobe *p, struct pt_regs *regs)
+static struct notifier_block die_nb = {
+    .notifier_call = die_cb,
+};
+
+/* ---------- oom notifier ---------- */
+static int oom_cb(struct notifier_block *nb, unsigned long val, void *data)
 {
-    pr_warn("panic_logger: *** oom_kill_process entered ***\n");
-    dump_context("oom", regs);
+    pr_warn("panic_logger: *** oom notified ***\n");
+    dump_context("oom", NULL);
     hit_count++;
-    return 0;
+    return NOTIFY_DONE;
 }
 
-static struct kprobe kp_panic = {
-    .symbol_name = "panic",
-    .pre_handler = panic_pre,
-};
-static struct kprobe kp_die = {
-    .symbol_name = "die",
-    .pre_handler = die_pre,
-};
-static struct kprobe kp_oom = {
-    .symbol_name = "oom_kill_process",
-    .pre_handler = oom_pre,
+static struct notifier_block oom_nb = {
+    .notifier_call = oom_cb,
 };
 
+/* ---------- periodic status dump ---------- */
 static void periodic_fn(struct work_struct *w)
 {
     if (period_sec > 0) {
@@ -98,6 +102,7 @@ static void periodic_fn(struct work_struct *w)
     }
 }
 
+/* ---------- /proc interface ---------- */
 static int panic_logger_show(struct seq_file *m, void *v)
 {
     seq_printf(m, "panic_logger hits: %lu\n", hit_count);
@@ -124,23 +129,23 @@ static int __init panic_logger_init(void)
 {
     int ret;
 
-    ret = register_kprobe(&kp_panic);
+    ret = atomic_notifier_chain_register(&panic_notifier_list, &panic_nb);
     if (ret < 0)
-        pr_warn("panic_logger: kprobe panic failed (%d)\n", ret);
+        pr_warn("panic_logger: panic notifier register failed (%d)\n", ret);
     else
-        pr_info("panic_logger: hooked panic\n");
+        pr_info("panic_logger: hooked panic notifier\n");
 
-    ret = register_kprobe(&kp_die);
+    ret = register_die_notifier(&die_nb);
     if (ret < 0)
-        pr_warn("panic_logger: kprobe die failed (%d)\n", ret);
+        pr_warn("panic_logger: die notifier register failed (%d)\n", ret);
     else
-        pr_info("panic_logger: hooked die\n");
+        pr_info("panic_logger: hooked die notifier\n");
 
-    ret = register_kprobe(&kp_oom);
+    ret = register_oom_notifier(&oom_nb);
     if (ret < 0)
-        pr_warn("panic_logger: kprobe oom failed (%d)\n", ret);
+        pr_warn("panic_logger: oom notifier register failed (%d)\n", ret);
     else
-        pr_info("panic_logger: hooked oom_kill_process\n");
+        pr_info("panic_logger: hooked oom notifier\n");
 
     proc_entry = proc_create("panic_logger", 0444, NULL, &panic_logger_proc_ops);
     if (!proc_entry)
@@ -158,9 +163,9 @@ static int __init panic_logger_init(void)
 static void __exit panic_logger_exit(void)
 {
     cancel_delayed_work_sync(&periodic_work);
-    unregister_kprobe(&kp_panic);
-    unregister_kprobe(&kp_die);
-    unregister_kprobe(&kp_oom);
+    atomic_notifier_chain_unregister(&panic_notifier_list, &panic_nb);
+    unregister_die_notifier(&die_nb);
+    unregister_oom_notifier(&oom_nb);
     if (proc_entry)
         remove_proc_entry("panic_logger", NULL);
     pr_info("panic_logger: unloaded (hits=%lu)\n", hit_count);
