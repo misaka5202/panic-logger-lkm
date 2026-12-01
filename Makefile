@@ -1,5 +1,5 @@
 all:
-	$(MAKE) -C src KDIR=$(KDIR)
+	$(MAKE) -C src KERNELDIR=$(KERNELDIR)
 
 clean:
 	$(MAKE) -C src clean
