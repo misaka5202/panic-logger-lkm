@@ -10,6 +10,7 @@
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/atomic.h>
 #include <linux/moduleparam.h>
 #include <linux/notifier.h>
 #include <linux/oom.h>
@@ -34,6 +35,7 @@ module_param(period_sec, int, 0644);
 MODULE_PARM_DESC(period_sec, "periodic status dump interval in seconds (0=disable)");
 
 static unsigned long hit_count;
+static atomic_t logging_guard = ATOMIC_INIT(0);
 static struct delayed_work periodic_work;
 
 static void dump_context(const char *tag, struct pt_regs *regs)
@@ -59,7 +61,6 @@ static int panic_cb(struct notifier_block *nb, unsigned long code, void *data)
 
 static struct notifier_block panic_nb = {
     .notifier_call = panic_cb,
-    .priority = INT_MAX, /* run early */
 };
 
 /* ---------- die / oops notifier ---------- */
